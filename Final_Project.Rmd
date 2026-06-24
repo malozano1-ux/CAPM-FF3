@@ -111,8 +111,7 @@ These formulas, variables, and coefficients enable investors to gauge the risk a
 
 # About the Data 
 ```{r, echo=FALSE}
-data <- read.csv("~/Documents/UCLA/YEAR 2/WINTER 2024/STATS 101A/FINAL PROJECT/DATA SETS/FINAL PROJECT.csv", header = TRUE)
-head(data)
+data <- read.csv("FINAL PROJECT.csv", header = TRUE)
 ```
 
 ## Description of Variables and Data 
