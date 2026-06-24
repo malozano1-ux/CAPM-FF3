@@ -1,0 +1,689 @@
+---
+title: "CAMP vs Fama French 3-Factor"
+author: "Manuela Lozano"
+date: "2024-03-16"
+output:
+  pdf_document:
+    toc: true
+    number_sections: true
+    latex_engine: xelatex
+---
+
+\newpage
+
+```{r setup, include=FALSE}
+library(ggplot2)
+library(broom)      # for augment()
+library(patchwork)  # for combining plots
+
+theme_set(theme_minimal())
+
+diag_plots <- function(fit, title_prefix = "") {
+  aug <- augment(fit)
+
+  # 1) Residuals vs Fitted
+  p1 <- ggplot(aug, aes(.fitted, .resid)) +
+    geom_point(alpha = 0.6) +
+    geom_hline(yintercept = 0, linetype = "dashed") +
+    labs(
+      x = "Fitted values",
+      y = "Residuals",
+      title = paste(title_prefix, "Residuals vs Fitted")
+    )
+
+  # 2) Normal Q–Q
+  p2 <- ggplot(aug, aes(sample = .std.resid)) +
+    stat_qq(alpha = 0.6) +
+    stat_qq_line() +
+    labs(
+      x = "Theoretical quantiles",
+      y = "Standardized residuals",
+      title = paste(title_prefix, "Q–Q plot")
+    )
+
+  # 3) Scale–Location
+  p3 <- ggplot(aug, aes(.fitted, sqrt(abs(.std.resid)))) +
+    geom_point(alpha = 0.6) +
+    geom_smooth(se = FALSE, method = "loess") +
+    labs(
+      x = "Fitted values",
+      y = "√|Standardized residuals|",
+      title = paste(title_prefix, "Scale–Location")
+    )
+
+  # 4) Residuals vs Leverage (approx Cook’s distance)
+  p4 <- ggplot(aug, aes(.hat, .std.resid)) +
+    geom_point(aes(size = .cooksd), alpha = 0.6) +
+    geom_smooth(se = FALSE, method = "loess") +
+    labs(
+      x = "Leverage",
+      y = "Standardized residuals",
+      title = paste(title_prefix, "Residuals vs Leverage")
+    ) +
+    guides(size = "none")
+
+  # 2×2 grid on a single page
+  (p1 | p2) / (p3 | p4)
+}
+```
+
+# Introduction
+
+This report will thoroughly examine the relationship between the returns of prominent tech companies such as Eventbrite (EB), BlackLine Inc. (BL), Microchip Technology Incorporated (MCHP), Forge Global Holdings (FRGE), Align Technology (ALGN), and Zoom Video Communications (ZM) in relation to the NASDAQ index. This analysis will be meticulously conducted using two widely recognized models in finance: the Capital Asset Pricing Model (CAPM) and the Fama French 3-Factor model. These models will form the basis for a comprehensive regression analysis aimed at shedding light on the complex interplay of factors that influence stock returns. The objective of this report is to understand how the Capital Asset Pricing model and the Fama French Three Factor model work. Ultimately, the analysis will help us determine whether having different factors impacts the expected returns of the assets and how it does this. 
+
+---
+
+# Background Informaiton
+
+The Capital Asset Pricing Model (CAPM) and the Fama-French Three-Factor model are indispensable frameworks for assessing the risk and return of assets in investment analysis. 
+
+The first model that is going to be presented in this report is the CAPM. The Capital Asset Pricing Model (CAPM) serves as a fundamental tool for evaluating the relationship between expected returns and the associated risk of assets. It postulates that investors should be compensated for the level of risk they undertake when investing in a particular asset. 
+
+Its formula can be expressed as: 
+
+E(Ri) = Rf + B1(E(Rm) - Rf) where it estimates the expected returns [E(Ri)] of an asset. 
+
+  - Rf: represents risk-free rate of interest, typically given by government bonds 
+  - B1: denotes assets' sensitivity to the markets movement
+  - E(Rm): expected returns on the market 
+  - E(Rm) - Rf: market risk premium, representing the excess returns investors demand for bearing market risk 
+
+CAPM estimates expected returns by factoring in both the risk-free rate and the market risk premium, with the asset's beta indicating its sensitivity to market movements. A beta of 1 signifies market-like risk, while deviations indicate higher or lower volatility. Investors can employ CAPM to construct portfolios that balance risk and return by incorporating assets with different betas, thus optimizing their investment strategies.
+
+On the other hand, the Fama-French Three-Factor model extends the CAPM framework by incorporating additional factors to better assess asset returns. This model considers market risk alongside size and value factors, aiming to capture a more comprehensive understanding of stock returns.
+
+Fama French's 3 Factor model formula expands on CAPM by integrating 2 additional factors into the equation: 
+
+E(Ri) = Rf + B1(E(Rm) - Rf) + B2(SMB) + B3(HML)
+
+   - SMB (size factor): The size factor accounts for the historical out performance of small-cap companies relative to large-cap counterparts. 
+   - B2: indicates the degree to which the asset's align with SMB
+   - HML (value factor): The value factor captures the historical out performance of high book-to-market value companies versus low book-to-market companies. 
+   - B3: illustrates the extend to which the asset's returns align with HML
+
+By analyzing these three factors, the Fama-French model provides insights into the risk-return dynamics of assets, allowing investors to make more informed decisions in portfolio management and risk assessment.
+
+These formulas, variables, and coefficients enable investors to gauge the risk and return profiles of assets comprehensively. CAPM focuses on market risk and beta, while the Fama-French model incorporates size and value factors alongside market risk. By considering these factors, investors can refine their portfolio allocation strategies, better manage risk, and make more informed investment decisions.
+
+\newpage
+
+---
+
+# About the Data 
+```{r, echo=FALSE}
+data <- read.csv("~/Documents/UCLA/YEAR 2/WINTER 2024/STATS 101A/FINAL PROJECT/DATA SETS/FINAL PROJECT.csv", header = TRUE)
+head(data)
+```
+
+## Description of Variables and Data 
+
+1. **Risk-Free Rate (SGOV)**: Used as a benchmark for comparing investment returns, particularly for low-risk investments.
+
+2. **Excess Returns of Stocks**: Calculated by subtracting the risk-free rate from the compound daily return of each stock.
+
+3. **High Book-to-Market and Low Book-to-Market Stocks**
+   - High Book-to-Market: EB, BL, MCHP
+   - Low Book-to-Market: FRGE, ALGN, ZM
+
+4. **NASDAQ Premium**: Reflects the market premium of the NASDAQ index, which includes many tech and growth-oriented companies similar to those in your data set.
+
+5. **SMB (Small Minus Big Factor)**: Describes the difference in returns between small-cap and big-cap companies.
+This factor was calculated the following way:
+
+  - Calculate excess returns for each company 
+  - Calculate the average between small-cap companies (S)
+  - Calculate the average between big-cap companies (B)
+  - Calculate the difference between S - B to get SMB
+
+6. **HML (High Minus Low Factor)**: Describes the difference in returns between high book-to-market and low book-to-market companies.
+This factor was calculated the following way:
+
+  - Calculate excess returns for each company 
+  - Calculate the average between high book-to-market companies (H)
+  - Calculate the average between low book-to-market companies (L)
+  - Calculate the difference between H - L to get HML
+
+---
+
+# Creating Regressions
+
+## CAPM 
+
+```{r}
+EB_model <- lm(data$EB.SH. ~ data$NASDAQ) 
+
+BL_model <- lm(data$BL..MH. ~ data$NASDAQ)
+
+MCHP_model <- lm(data$MCHP..BH. ~ data$NASDAQ)
+
+FRGE_model <- lm(data$FRGE..SL. ~ data$NASDAQ)
+
+ALGN_model <- lm(data$ALGN..ML. ~ data$NASDAQ)
+
+ZM_model <- lm(data$ZM..BL. ~ data$NASDAQ)
+```
+
+I created 6 individual linear regressions all regressed against NASDAQ:
+
+* EB_model
+* BL_model
+* MCHP_model
+* FRGE_model
+* ALGN_model
+* ZM_model
+
+## FAMA-FRENCH 3 FACTOR 
+
+```{r}
+EB_FF3 <- lm(data$EB.SH. ~ data$NASDAQ + data$SMB + data$HML)
+
+BL_FF3 <- lm(data$BL..MH. ~ data$NASDAQ + data$SMB + data$HML)
+
+MCHP_FF3 <- lm(data$MCHP..BH. ~ data$NASDAQ + data$SMB + data$HML)
+
+FRGE_FF3 <- lm(data$FRGE..SL. ~ data$NASDAQ + data$SMB + data$HML)
+
+ALGN_FF3 <- lm(data$ALGN..ML. ~ data$NASDAQ + data$SMB + data$HML)
+
+ZM_FF3 <- lm(data$ZM..BL. ~ data$NASDAQ + data$SMB + data$HML)
+```
+
+As well, I did the same for Fama-French 3, creating 6 individual regressions, regressing each stock against Nasdaq, Small Minus Big Factor, and High Minus Low Factor
+
+---
+
+# Analyses
+
+## *Eventbrite (EB)* 
+
+  - Sector: Technology 
+  - Industry: Software-Application
+  - Description: Eventbrite, Inc. is a two-sided marketplace facilitating self-service ticketing and marketing tools for event creators globally. Based in San Francisco, California, the company streamlines event planning, promotion, and production processes, enabling creators to reduce costs, increase reach, and drive ticket sales efficiently. Established in 2008 as Mollyguard Corporation, it rebranded as Eventbrite, Inc. in 2009.
+
+```{r, echo=FALSE, fig.width=8, fig.height=6}
+## CORRELATION 
+
+cor(data$EB.SH., data$NASDAQ)
+cor(data$EB.SH., data$SMB)
+cor(data$EB.SH., data$HML)
+
+## CAPM 
+
+### DIAGNOSTICS 
+
+diag_plots(EB_model, "EB CAPM")
+
+### SUMMARY 
+
+summary(EB_model)
+anova(EB_model)
+
+```
+
+#### *CAPM* 
+
+  - ALPHA = -0.002 (p-value = 0.0152)
+  - B1 = 1.35 (p-value = <2e-16)
+  - R2ADJ = 33%
+  
+  **Diagnostic Tests:**
+  
+  - Residuals vs. Fitted: as can be seen from the graph, there is a random scatter around the horizontal line, which indicates a good fit, thus affirming that it has a linear pattern. 
+  - Q-Q plot: In general, this plot shows that the residuals do follow a normal trend, however, it has a small deviation along the points of the plot.
+  - Scale-Location: based on the plot above, we can see that it confirms the homoscedasticity assumption since the residuals have a random variation and the line is fairly flat. 
+  - Residuals vs. Leverage: as the graph shows, there are some influential points in the data (548, 352, 499) 
+  
+  
+```{r, echo=FALSE, fig.width=8, fig.height=6}
+## FF3
+
+### DIAGNOSTICS 
+
+diag_plots(EB_FF3,   "EB FF3")
+
+### SUMMARY 
+
+summary(EB_FF3)
+
+anova(EB_FF3)
+```
+  
+
+### *FF3*
+
+  - ALPHA = -0.0021 (p-value = 0.0407)
+  - B1 = 1.319 (p-value = <2e-16)
+  - B2 = 0.006 (p-value = 0.7994) Insignificant
+  - B3 = 0.296 (p-value = <2e-16)
+  - R2ADJ = 73%
+  
+  **Diagnostic Tests:** 
+  
+  - Residuals vs. Fitted: by adding the other factors, we can see how it affects the mean of the model, creating a small curve at the left end, affecting the linearity aspect of this regression. 
+  - Q-Q plot: this plot expressed the normality of the residuals. As it is shown, most of the residuals follow a normal trend, however, it creates a small deviation around the endpoints. 
+  - Scale-Location: On the other hand, the homoscedasticity is highly affected by the additional factors. The residuals do not have a constant variance, since it forms a cluster and the line is completely curved. 
+  - Residuals vs. Leverage: As well, this plot shows that there are points that have a great weight on the model, and we can clearly identify the outliers (291, 263, 269)
+
+---
+
+## *BlackLine Inc. (BL)*
+
+  - Sector: Technology
+  - Industry: Software - Application 
+  - Description: BlackLine, Inc. offers cloud-based solutions worldwide to automate and streamline accounting and finance operations, including financial close management, journal entry, variance analysis, and compliance. Headquartered in Woodland Hills, California, the company serves multinational corporations, large domestic enterprises, and mid-market companies across diverse industries through its direct sales force.
+
+```{r, echo=FALSE, fig.width=8, fig.height=6}
+## CORRELATION 
+
+cor(data$BL..MH., data$NASDAQ)
+cor(data$BL..MH., data$SMB)
+cor(data$BL..MH., data$HML)
+
+## CAPM 
+
+### DIAGNOSTICS 
+
+diag_plots(BL_model,   "BL CAPM")
+
+### SUMMARY 
+
+summary(BL_model)
+
+anova(BL_model)
+
+```
+
+### *CAPM*
+
+  - ALPHA = -0.0012 (p-value = 0.133) Insignificant 
+  - B1 = 1.30 (p-value = <2e-16)
+  - R2ADJ = 44%
+  
+  **Diagnostic Tests**
+  
+  - Residuals VS Fitted: verifies linearity since there is no apparent pattern, and there is a random scatter along the horizontal line. As well, we can see how the line is fairly flat, indicating a linear trend between these variables.  
+  - Q-Q Plot: verifies normality since it follows trend along the diagonal line, however, there is a small drift along the ends of the plot 
+  - Scale-Location: confirms homoscedasticity since there is variability between the residuals and the line if almost flat
+  - Residuals VS Leverage: 3 influential points (237, 303, 425)
+  
+  
+```{r, echo=FALSE, fig.width=8, fig.height=6}
+## FF3
+
+### DIAGNOSTICS 
+
+diag_plots(BL_FF3,   "BL FF3")
+
+### SUMMARY 
+
+summary(BL_FF3)
+
+anova(BL_FF3)
+```
+
+  
+
+### *FF3*
+
+  - ALPHA = -0.00089 (p-value = 0.0871) Insignificant
+  - B1 = 1.23 (p-value = <2e-16) 
+  - B2 = -0.032 (0.0821) Insignificant
+  - B3 = 0.119 (p-value = <2e-16)
+  - R2ADJ = 45%
+  
+  **Diagnostic Tests**
+  
+  - Residuals VS Fitted: verifies linearity assumption since the residuals are scattered randomly, however, the line shows a slight curvature at both ends, which can be cause for further analysis  
+  - Q-Q Plot: confirms normality of residuals since most of them fall along the diagonal line, however we can see how the tails slight drift along both ends of the line
+  - Scale-Location: fails homoscedasticity since there is a clear bend on the line, and the residuals form a cluster 
+  - Residuals VS Leverage: 3 significant points (421, 237, 305)
+
+
+---
+
+## *Microchip Technology Incorporated (MCHP)*
+
+   - Sector: Technology 
+   - Industry: Semiconductors 
+   - Description: Microchip Technology Incorporated develops, manufactures, and sells smart, connected, and secure embedded control solutions globally, catering to diverse industries. Headquartered in Chandler, Arizona, the company provides a wide range of microcontrollers, microprocessors, application development tools, analog products, and memory technologies, serving system designers and manufacturers worldwide.
+
+```{r, echo=FALSE, fig.width=8, fig.height=6}
+## CORRELATION 
+
+cor(data$MCHP..BH., data$NASDAQ)
+cor(data$MCHP..BH., data$SMB)
+cor(data$MCHP..BH., data$HML)
+
+## CAPM 
+
+### DIAGNOSTICS 
+
+diag_plots(MCHP_model,   "MCHP CAPM")
+
+### SUMMARY 
+
+summary(MCHP_model)
+
+anova(MCHP_model)
+
+```
+
+### *CAPM* 
+
+  - ALPHA = 6.392e-05 (p-value = 0.917) Insignificant
+  - B1 = 1.29 (p-value = <2e-16)
+  - R2ADJ = 62%
+  
+  **Diagnostic Tests**
+  
+  - Residuals VS Fitted: confirms linearity assumption since it has a random scatter along the horizontal line and it is fairly flat. 
+  - Q-Q Plot: validates residual normality assumption since we can see that the majority of the residuals are along the diagonal line. 
+  - Scale-Location: verifies homoscedasticity assumption since all of the residuals do not cluster around one specific point and the line is fairly straight
+  - Residuals VS Leverage: 3 influential points (539, 294, 567)
+  
+  
+```{r, echo=FALSE, fig.width=8, fig.height=6}
+## FF3
+
+### DIAGNOSTICS 
+
+diag_plots(MCHP_FF3,   "MCHP FF3")
+
+### SUMMARY 
+
+summary(MCHP_FF3)
+
+anova(MCHP_FF3)
+```
+  
+
+### *FF3*
+
+  - ALPHA = -0.0003 (p-value = 0.603) Insignificant 
+  - B1 = 1.14 (p-value = <2e-16)
+  - B2 = -0.085 (p-value = 4.24e-09)
+  - B3 = 0.151 (p-value = 0.797) Insignificant 
+  - R2ADJ = 67%
+  
+  **Diagnostic Tests**
+  
+  - Residuals VS Fitted: confirms linearity assumption since the residuals are scattered randomly along the graph, however, we can see that the line has a slight curve to it which might cause concern later on. 
+  - Q-Q Plot: verifies residual normality since most of the residuals lie along the diagonal line
+  - Scale-Location: confirms homoscedasticity since the points are scattered randomly and the line is fairly straight  
+  - Residuals VS Leverage: 3 significant points (421, 287, 291)
+
+
+---
+
+## *Forge Global Holdings (FRGE)*
+
+  - Sector: Technology 
+  - Industry: Software - Application 
+  - Description: Forge Global Holdings, Inc. operates a financial services platform based in San Francisco, California, offering trading and custody solutions for private company shares. Founded in 2014, the company facilitates efficient private share transactions, connects investors with shareholders, and provides data solutions for investment decisions in the private market.
+  
+  
+```{r, echo=FALSE, fig.width=8, fig.height=6}
+## CORRELATION 
+
+cor(data$FRGE..SL., data$NASDAQ)
+cor(data$FRGE..SL., data$SMB)
+cor(data$FRGE..SL., data$HML)
+
+## CAPM 
+
+### DIAGNOSTICS 
+
+diag_plots(FRGE_model,   "ALGN CAPM")
+
+### SUMMARY 
+
+summary(FRGE_model)
+
+anova(FRGE_model)
+
+```
+
+### *CAPM*
+
+  - ALPHA = -0.0026 (p-value = 0.315) Insignificant   
+  - B1 = 0.78 (p-value = 7.33e-06)
+  - R2ADJ = 26%
+  
+  **Diagnostic Tests**
+  
+  - Residuals VS Fitted: verifies linearity assumption since the data is randomly scattered around the graph and the line is fairly flat. 
+  - Q-Q Plot: validates normality since the majority of the data is along the diagonal line, however, there strong drifts along the tails of the plot.  
+  - Scale-Location: we can see how it forms a cluster along the lower part of the graph, and the line has a slight dent on the middle. 
+  - Residuals VS Leverage: 3 significant points (295, 294, 287)
+  
+  
+  
+```{r, echo=FALSE, fig.width=8, fig.height=6}
+## FF3
+
+### DIAGNOSTICS 
+
+diag_plots(FRGE_FF3,   "FRGE FF3")
+
+### SUMMARY 
+
+summary(FRGE_FF3)
+
+anova(FRGE_FF3)
+```
+  
+
+### *FF3*
+
+  - ALPHA = -0.00031 (p-value = 0.837) Insignificant 
+  - B1 = 0.9899 (p-value = < 2e-16)
+  - B2 = -0.18 (p-value = 0.606) Insignificant
+  - B3 = -1.949 (p-value = < 2e-16)
+  - R2ADJ = 66%
+  
+  **Diagnostic Tests**
+  
+  - Residuals VS Fitted: fails linearity assumption since we can clearly see the curvature of the red line. 
+  - Q-Q Plot: validates normality since most of the residuals follow the path along the diagonal line. 
+  - Scale-Location: fails homoscedasticity since it is clear that the data forms a cluster and the line is curved. 
+  - Residuals VS Leverage: 3 significant points (269, 665, 301)
+
+
+---
+
+## *Align Technology (ALGN)*
+
+  - Sector: Technology 
+  - Industry: Medical Devices 
+  - Description: Align Technology, Inc., based in Tempe, Arizona, designs and manufactures Invisalign clear aligners and iTero intraoral scanners for orthodontists and dentists worldwide. With a focus on innovation, the company offers comprehensive orthodontic solutions and digital imaging systems to enhance patient care and streamline dental practices since its establishment in 1997.
+
+```{r, echo=FALSE, fig.width=8, fig.height=6}
+## CORRELATION 
+
+cor(data$ALGN..ML., data$NASDAQ)
+cor(data$ALGN..ML., data$SMB)
+cor(data$ALGN..ML., data$HML)
+
+## CAPM 
+
+### DIAGNOSTICS 
+
+diag_plots(ALGN_model,   "ALGN CAPM")
+
+
+### SUMMARY 
+
+summary(ALGN_model)
+
+anova(ALGN_model)
+
+```
+
+### *CAPM*
+
+  - ALPHA = -0.0013 (p-value =  0.182) Insignificant 
+  - B1 = 1.37 (p-value = < 2e-16)
+  - R2ADJ = 37%
+  
+  **Diagnostic Tests**
+  
+  - Residuals VS Fitted: verifies linearity assumption true since the values are randomly scattered, and the red line is fairly flat.  
+  - Q-Q Plot: verifies normality of residuals since the majority align with the diagonal line. 
+  - Scale-Location: verifies homoscedasticity since the residuals are scattered around the graph and the line if fairly linear. 
+  - Residuals VS Leverage: has 3 significant points (481, 289, 665)
+  
+ 
+```{r, echo=FALSE, fig.width=8, fig.height=6}
+## FF3
+
+### DIAGNOSTICS 
+
+diag_plots(ALGN_FF3,   "ALGN FF3")
+
+### SUMMARY 
+
+summary(ALGN_FF3)
+
+anova(ALGN_FF3)
+```
+ 
+
+### *FF3*
+
+  - ALPHA = -0.00096 (p-value = 0.300) Insignificant 
+  - B1 = 1.458 (p-value = < 2e-16) 
+  - B2 = 0.035 (p-value = 0.104) Insignificant
+  - B3 = -0.272 (p-value = 5.92e-16)
+  - R2ADJ = 43%
+  
+  **Diagnostic Tests**
+  
+  - Residuals VS Fitted: validates linearity assumption. There is a random scatter across the horizontal line and the fitted line is fairly linear. 
+  - Q-Q Plot: validates normality of the residuals since the points follow the diagonal line. However, we can see that it slightly drifts on both side of the graph.
+  - Scale-Location: validates homoscedasticity since all of the points are scattered around the graph, thus it represents constant variance, and the line is fairly flat. 
+  - Residuals VS Leverage: we can see that this model has 3 influential points (481, 289, 665)
+
+
+
+---
+
+## *Zoom Video Communications (ZM)*
+
+  - Sector: Technology
+  - Industry: Software - Application
+  - Description: Zoom Video Communications, Inc., based in San Jose, California, provides a comprehensive unified communications platform globally, offering solutions such as Zoom Meetings, Zoom Phone, Zoom Chat, and Zoom Rooms for seamless video conferencing and collaboration across devices. Established in 2011, Zoom continues to innovate, with offerings like Zoom Events and OnZoom, enabling individuals and businesses to host virtual events and connect effectively in the digital landscape.
+
+```{r, echo=FALSE, fig.width=8, fig.height=6}
+## CORRELATION 
+
+cor(data$ZM..BL., data$NASDAQ)
+cor(data$ZM..BL., data$SMB)
+cor(data$ZM..BL., data$HML)
+
+## CAPM 
+
+### DIAGNOSTICS 
+
+diag_plots(ZM_model,   "ZM CAPM")
+
+### SUMMARY 
+
+summary(ZM_model)
+
+anova(ZM_model)
+
+```
+
+### *CAPM* 
+
+  - ALPHA = -0.0026 (p-value = 0.00373)
+  - B1 = 1.42 (p-value = < 2e-16)
+  - R2ADJ = 43%
+  
+  **Diagnostic Tests**
+  
+  - Residuals VS Fitted: Asserts linearity since there is a random scatter along the horizontal line, however, we can see that the red line has a slight curve to it, which can be a cause for concern later on. 
+  - Q-Q Plot: Validates normality since most of the most of the points follow the diagonal line, however, we can see that the tails start to drift away, specifically in the upper right corner. 
+  - Scale-Location: Validates homoscedasticity since there is a random scatter, thus explaining constant variance of the residuals, as well, asserting us that it is fairly linear.  
+  - Residuals VS Leverage: This plot shows 3 significant points that has a high influence on the model (425, 123, 309) 
+  
+  
+```{r, echo=FALSE, fig.width=8, fig.height=6}
+## FF3
+
+### DIAGNOSTICS 
+
+diag_plots(ZM_FF3,   "ZM FF3")
+
+### SUMMARY 
+
+summary(ZM_FF3)
+
+anova(ZM_FF3)
+```
+  
+
+### *FF3*
+
+  - ALPHA = -0.0024 (p-value = 0.0041)
+  - B1 = 1.244 (p-value = < 2e-16) 
+  - B2 = -0.128 (p-value = 1.17e-10)
+  - B3 = -0.212 (p-value = 2.85e-12)
+  - R2ADJ = 50%
+  
+  **Diagnostic Tests**
+  
+  - Residuals VS Fitted: validates the linearity test since there is not an apparent pattern and it is spread along the horizontal line. As well, the red line seems to be fairly straight, reassuring our linearity assumption.
+  - Q-Q Plot: checks normality assumption since the majority of the points follow the horizontal line, however, we can see a deviation along the top right corner, which can represent some concern. 
+  - Scale-Location: fails homoscedasticity since we can clearly see a curvature along the line. 
+  - Residuals VS Leverage: there are significant points in the plot that has a high weight on the model. (269, 123, 369)
+
+\newpage
+
+---
+
+# Findings
+
+The analysis of these six assets provides valuable insights into how different factors impact expected returns, particularly when comparing the traditional CAPM with the Fama-French model.
+
+Starting with the CAPM analysis, the beta coefficient (B1) for each asset reflects its sensitivity to market movements. For instance, EB has a beta of 1.35, indicating that it tends to move 35% more than the market, while FRGE has a beta of 0.78, showing that it moves 22% less than the market. However, the adjusted R-squared values for these assets indicate that the CAPM might not fully explain their variability in returns, ranging from 26% to 62%. This suggests that factors beyond market risk could be influencing their expected returns.
+
+Incorporating the Fama-French model, the analysis examines additional factors such as size and value. The size factor (B2), represented by the difference between small-cap and big-cap companies, shows distinct patterns across the six assets. Assets EB and FRGE, categorized as small-cap companies, should exhibit higher returns compared to big-cap companies like Assets MCHP and ZM, indicating that the riskier companies (small-cap) demand a higher expected returns. However, as can be seen from the results, only the big-cap companies show a significant p-value for  B2 with a negative value (MCHP (b): -0.085, ZM(b): -0.128), as for the small and medium - cap companies outputs SMB are p-value are insignificant. This indicates that small-cap companies do not prove that small and middle companies should have higher expected returns than big-cap companies, leading us to fail our initial hypotheses, thus suggesting that further analysis should be conducted. 
+
+On the other hand,  the value factor (B3), represented by the difference between high book-to-market and low book-to-market companies, reveals varying outcomes. Assets EB, BL, and MCHP, with higher book-to-market ratios, demonstrate different return patterns (EB: 0.296,  BL: 0.119, MCHP: 0.085)  compared to assets with lower book-to-market ratios (FRGE: -1.949, ALGN: -0.272,  ZM: -0.212). Based on the analysis it can be observe that, in fact, the companies with High book-to-market have a positive B3, while the low book-to-market stocks have a negative B3. This validates the initial hypotheses that High book-to-market outperforms low  book-to-markets.  
+
+The intercept (alpha) in these models provides additional insights. While traditionally, a significant alpha suggests the model's failure to capture all relevant risk factors, the figures indicate mixed results. Some assets show significant alphas (EB: -0.0021  and ZM: -0.0026) , potentially indicating either undervaluation or miss-pricing. However, considering the dynamic nature of financial markets, these alphas may fluctuate over time.
+
+Overall, the analysis demonstrates that incorporating additional factors beyond market risk, such as size and value, enhances the understanding of expected returns. However, the significance of these factors varies across assets, emphasizing the need for ongoing refinement and evaluation of asset pricing models to accurately capture market dynamics and investor behavior.
+
+\newpage
+
+---
+
+
+# References 
+
+* CFI Team. (2023, May 9). Fama-French three-factor model. Corporate Finance Institute. https://corporatefinanceinstitute.com/resources/valuation/fama-french-three-factor-model/
+
+* CFI Team. (2024, February 13). Capital Asset Pricing Model (CAPM). Corporate Finance Institute. https://corporatefinanceinstitute.com/resources/valuation/what-is-capm-formula/
+
+* French, K. (n.d.). Current Research Returns . Kenneth R. French - data library. https://mba.tuck.dartmouth.edu/pages/faculty/ken.french/data_library.html
+
+* Hayes, A. (n.d.). Fama and French three factor model definition: Formula and interpretation. Investopedia. https://www.investopedia.com/terms/f/famaandfrenchthreefactormodel.asp
+
+* Kenton, W. (n.d.). What is the Capital Asset Pricing Model (CAPM)?. Investopedia. https://www.investopedia.com/terms/c/capm.asp
+
+* Linear regression: Returns relationship between a stock and the S&P500. YouTube. (2013, March 28). https://youtu.be/LWjyYmgCSMk?si=610An7wCQ95BZhgE
+
+* R programming finance: Load Historical Stock Price Series (rfinance-01). YouTube. (2019, August 29). https://youtu.be/OjIZIHPwvKs?si=Lg4jtstgnOGWZ21T
+
+* Wikipedia. (2024a, January 25). Fama–french three-factor model. https://en.m.wikipedia.org/wiki/Fama%E2%80%93French_three-factor_model
+
+* Wikipedia. (2024b, February 7). Capital Asset Pricing Model. https://en.m.wikipedia.org/wiki/Capital_asset_pricing_model
+
+
+
+
+
+
+
